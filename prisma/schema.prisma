@@ -1,0 +1,1028 @@
+// NEXUS EXPLOSION RADAR — Database Schema
+// SQLite (WAL) — JSON stored in String columns (no Json/array support)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============ GLOBAL ASSET EXPANSION (v3) ============
+// Support levels (SECTION 1):
+//   0 discovered · 1 metadata · 2 market data · 3 historical OHLCV
+//   4 liquidity+activity · 5 on-chain/wallet intel · 6 fully analyzed
+
+model Exchange {
+  id              String    @id // slug: binance | okx | uniswap(v3 is per-dex) ...
+  name            String
+  marketType      String    // CEX | DEX | AGGREGATOR
+  status          String    @default("UNKNOWN") // UP | DEGRADED | DOWN | UNKNOWN
+  supportedEndpoints String? // JSON ["tickers","exchangeInfo","candles"]
+  marketsCount    Int       @default(0)
+  volume24hUsd    Float?
+  notes           String?
+  lastSuccessAt   DateTime?
+  lastUpdated     DateTime  @updatedAt
+
+  @@index([marketType])
+}
+
+model Market {
+  id                String   @id // "{exchange}:{pair}:{type}"
+  exchangeId        String
+  marketType        String   // SPOT | PERP | DEX_POOL
+  pairSymbol        String   // BTCUSDT | BTC-USDT | pair addr
+  baseSymbol        String
+  quoteSymbol       String
+  baseTokenId       String?  // canonical asset (null = identity unverified)
+  quoteTokenId      String?
+  chainId           String?  // DEX pools only
+  pairAddress       String?
+  priceUsd          Float?
+  volume24hUsd      Float?
+  spreadBps         Float?
+  liquidityUsd      Float?
+  tradingStatus     String?  // TRADING | HALTED | BREAK | UNVERIFIED
+  sourceConfidence  Float?   // 0-1 identity/data confidence
+  listingDetectedAt DateTime?
+  lastUpdated       DateTime @updatedAt
+
+  @@index([baseTokenId])
+  @@index([baseSymbol])
+  @@index([exchangeId, volume24hUsd])
+  @@index([marketType])
+  @@index([chainId])
+}
+
+model AssetLink {
+  id           String   @id @default(cuid())
+  fromTokenId  String
+  toTokenId    String
+  kind         String   // WRAPPED | BRIDGED | MIGRATED | SAME_PLATFORM | CROSS_CHAIN
+  confidence   Float    @default(0.8)
+  evidence     String?  // JSON [{source, detail}]
+  createdAt    DateTime @default(now())
+
+  @@unique([fromTokenId, toTokenId, kind])
+  @@index([fromTokenId])
+  @@index([toTokenId])
+}
+
+model DiscoveryEvent {
+  id          String   @id @default(cuid())
+  source      String   // coingecko | binance | okx | dexscreener | geckoterminal | rpc | defillama
+  kind        String   // NEW_ASSET | NEW_MARKET | NEW_POOL | NEW_LISTING | IDENTITY_LINK
+  tokenId     String?
+  marketId    String?
+  symbol      String?
+  chainId     String?
+  detail      String?
+  confidence  Float    @default(0.5)
+  detectedAt  DateTime @default(now())
+
+  @@index([detectedAt])
+  @@index([kind])
+  @@index([source])
+  @@index([tokenId])
+}
+
+model ScannerRule {
+  id              String    @id @default(cuid())
+  name            String
+  description     String?
+  ruleJson        String    // nested condition tree {op, conditions, groups}
+  enabled         Boolean   @default(true)
+  cooldownMin     Int       @default(15)
+  lastRunAt       DateTime?
+  lastMatchCount  Int?
+  lastMatchIds    String?   // JSON (capped)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([enabled])
+}
+
+model SavedView {
+  id         String   @id @default(cuid())
+  name       String
+  kind       String   @default("screener") // screener | compare
+  configJson String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model ResearchNote {
+  id        String   @id @default(cuid())
+  title     String
+  body      String
+  tokenId   String?
+  tags      String?  // JSON array
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tokenId])
+  @@index([createdAt])
+}
+
+model AlertChannel {
+  id                  String    @id @default(cuid())
+  type                String    // TELEGRAM | EMAIL | WEBHOOK
+  name                String
+  config              String    // JSON (url / chatId / secretRef — never raw secrets in logs)
+  enabled             Boolean   @default(false)
+  deliveriesConfirmed Int       @default(0)
+  deliveriesFailed    Int       @default(0)
+  lastDeliveryAt      DateTime?
+  lastError           String?
+  createdAt           DateTime  @default(now())
+
+  @@index([type])
+}
+
+model AlertDelivery {
+  id             String    @id @default(cuid())
+  alertEventId   String
+  channelId      String
+  status         String    @default("PENDING") // PENDING | SENT | CONFIRMED | FAILED | NOT_CONFIGURED
+  attempts       Int       @default(0)
+  lastAttemptAt  DateTime?
+  error          String?
+  deliveredAt    DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@unique([alertEventId, channelId])
+  @@index([channelId, status])
+  @@index([createdAt])
+}
+
+// ============ MARKET DISCOVERY ============
+
+model Chain {
+  id        String   @id // canonical slug: eth, solana, bsc, base...
+  name      String
+  ecosystem String? // evm | solana | bitcoin | other
+  tvlUsd    Float?
+  // ===== GLOBAL EXPANSION: chain registry (SECTION 5) =====
+  nativeAssetSymbol String? // ETH | SOL | BNB ...
+  nativeTokenId     String? // canonical Token id "ethereum:native"
+  gtNetwork        String? // GeckoTerminal network id
+  dsChain          String? // DEX Screener chainId
+  cgPlatform       String? // CoinGecko platform id
+  explorerUrl      String?
+  tokenMetadataSupport Boolean @default(false)
+  poolDiscoverySupport  Boolean @default(false)
+  whaleSupport          Boolean @default(false)
+  rpcStatus         String? // UP | DEGRADED | DOWN | NOT_CONFIGURED
+  healthScore       Float?
+  dataFreshness     String? // LIVE | DELAYED | STALE | UNAVAILABLE
+  isTracked         Boolean @default(false)
+  lastCheckedAt     DateTime?
+  updatedAt DateTime @updatedAt
+}
+
+model Token {
+  id            String   @id // "{chain}:{address}"
+  chainId       String
+  address       String
+  symbol        String
+  name          String
+  logoUrl       String?
+
+  // latest market metrics (from DEX Screener / GeckoTerminal)
+  priceUsd          Float?
+  priceChangeM5     Float?
+  priceChangeH1     Float?
+  priceChangeH6     Float?
+  priceChangeH24    Float?
+  volumeM5          Float?
+  volumeH1          Float?
+  volumeH6          Float?
+  volumeH24         Float?
+  liquidityUsd      Float?
+  marketCapUsd      Float?
+  fdvUsd            Float?
+  txnsBuysM5        Int?
+  txnsSellsM5       Int?
+  txnsBuysH1        Int?
+  txnsSellsH1       Int?
+  txnsBuysH6        Int?
+  txnsSellsH6       Int?
+  txnsBuysH24       Int?
+  txnsSellsH24      Int?
+
+  // ===== NEXUS 3.1: professional market metrics (CoinGecko markets feed) =====
+  priceChangeD7     Float?   // 7d price change %
+  athUsd            Float?   // all-time high (CG)
+  athChangePct      Float?   // % below ATH
+  circulatingSupply Float?
+  totalSupply       Float?
+  lastDeepScanAt    DateTime? // last tier-2 deep analysis pass (security/structure)
+  pairCount         Int?
+  primaryPairId     String?
+  primaryPairDex    String?
+  primaryPairAddr   String?
+  primaryPairQuote  String?
+  primaryPairUrl    String?
+  pairCreatedAt     DateTime?
+  firstSeenAt       DateTime @default(now())
+  lastSeenAt        DateTime @default(now())
+  lastUpdated       DateTime @updatedAt
+  isActive          Boolean  @default(true)
+  isNew             Boolean  @default(false)
+
+  // ===== NEXUS 2.0: discovery classification (SECTION 3/4) =====
+  marketCategory    String?  // LOW_CAP | MID_CAP | HIGH_CAP | MICRO_CAP
+  ageClass          String?  // UNDER_1H | H1_6H | H6_24H | D1_7 | D7_30 | OVER_30D
+  sector            String?  // MEME | DEFI | AI | GAMING | INFRA | L1 | L2 | RWA | DEX | LENDING | PRIVACY | OTHER
+
+  // computed engine scores (0-100)
+  anomalyScore      Float?
+  accumulationScore Float?
+  liquidityScore    Float?
+  structureScore    Float?
+  riskScore         Float?
+  riskLevel         String? // critical | high | medium | low
+  whaleScore        Float?
+  catalystScore     Float?
+  relativeStrength  Float?
+  opportunityScore  Float?
+  confidence        Float?
+  dataCoverage      Float?
+  scoreBreakdown    String? // JSON feature breakdown
+  scoreComputedAt   DateTime?
+
+  // ===== NEXUS 2.0: named scores (SECTION 10) =====
+  prePumpScore        Float?  // PRE_PUMP_SCORE
+  smartMoneyScore     Float?  // SMART_MONEY_SCORE
+  squeezeScore        Float?  // SHORT_SQUEEZE_SCORE
+  breakoutProbScore   Float?  // BREAKOUT_PROBABILITY_SCORE
+  tradeabilityScore   Float?  // TRADEABILITY_SCORE
+  manipulationScore   Float?  // MANIPULATION_RISK_SCORE (higher = more manipulation risk)
+  buyerGrowthScore    Float?  // BUYER ACCELERATION (SECTION 7B)
+  liquidityMagnetScore Float? // LIQUIDITY_MAGNET_SCORE
+  whalePressureScore  Float?  // WHALE_ACCUMULATION (buy vs sell pressure)
+  lastPrepumpAt       DateTime?
+
+  tags String? // JSON string array
+
+  // ===== GLOBAL EXPANSION: canonical identity (SECTION 2) =====
+  assetType          String?   // NATIVE | TOKEN | WRAPPED | BRIDGED | EXTERNAL
+  decimals           Int?
+  coingeckoId        String?
+  cgRank             Int?      // CoinGecko market-cap rank when known
+  wrappedFromId      String?   // underlying canonical asset (WETH -> ethereum:native)
+  verificationStatus String    @default("UNVERIFIED") // UNVERIFIED | METADATA_VERIFIED | CROSS_SOURCE_VERIFIED
+  dataConfidence     Float?    // 0-100 source quality
+  supportLevel       Int       @default(0) // 0-6 (see header)
+  discoverySource    String?
+  metadataSources    String?   // JSON ["coingecko","dexscreener"]
+  firstMarketAt      DateTime?
+  availability       String    @default("ACTIVE") // ACTIVE | INACTIVE | ARCHIVED | DELISTED
+
+  // ===== GLOBAL EXPANSION: adaptive scanning (SECTION 3/4/7) =====
+  tier               String?   // A-I
+  // NEXTGEN M1: explicit three-level scan architecture (user directive):
+  //   WIDE_DISCOVERY     — broad universe, base data, low-frequency heartbeat (tiers D/I, L0-L1)
+  //   ACTIVE_MONITORING — fresh market data, elevated cadence (tiers A/B/C/E/F/H, L2+)
+  //   DEEP_ANALYSIS     — small dynamic set with liquidity+activity (L4+) → full engine treatment
+  scanProfile        String?   // WIDE_DISCOVERY | ACTIVE_MONITORING | DEEP_ANALYSIS
+  profileUpdatedAt   DateTime?
+  tierUpdatedAt      DateTime?
+  freshnessState     String?   // LIVE | DELAYED | STALE | PARTIAL | UNAVAILABLE | CONFLICTING | LOW_CONFIDENCE
+  lastFreshAt        DateTime?
+  priceConflictPct   Float?    // cross-source price divergence
+  sourcesAgree       Int?      // how many independent sources agree
+  scanPriority       Int       @default(0)
+  nextScanAt         DateTime?
+  lastScanAt         DateTime?
+  scanErrorCount     Int       @default(0)
+
+  @@index([chainId, lastSeenAt])
+  @@index([opportunityScore])
+  @@index([volumeH24])
+  @@index([isActive, lastSeenAt])
+  @@index([riskLevel])
+  @@index([coingeckoId])
+  @@index([tier])
+  @@index([supportLevel])
+  @@index([freshnessState])
+  @@index([availability])
+  @@index([nextScanAt])
+  @@index([marketCapUsd])
+  @@index([scanProfile])
+  @@index([cgRank, lastUpdated])
+}
+
+// NEXTGEN M15 (PHASE 15): manual portfolio analytics — user-entered holdings only.
+// No keys, no exchange access, purely analytical. Paper portfolios remain separate (PaperPortfolio).
+model ManualHolding {
+  id             Int      @id @default(autoincrement())
+  tokenId        String   // canonical asset id (chain:address | chain:native | cg:{id})
+  symbol         String   // denormalized for display
+  quantity       Float
+  entryPriceUsd  Float?
+  entryAt        DateTime?
+  note           String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([tokenId])
+}
+
+model TokenSnapshot {
+  id           Int      @id @default(autoincrement())
+  tokenId      String
+  priceUsd     Float?
+  volumeH1     Float?
+  volumeH24    Float?
+  liquidityUsd Float?
+  txnsBuysH1   Int?
+  txnsSellsH1  Int?
+  marketCapUsd Float?
+  createdAt    DateTime @default(now())
+
+  @@index([tokenId, createdAt])
+  @@index([createdAt])
+}
+
+model Pair {
+  id           String   @id // "{chain}:{pairAddress}"
+  chainId      String
+  address      String
+  dexId        String
+  url          String?
+  baseTokenId  String
+  quoteSymbol  String?
+  priceUsd     Float?
+  liquidityUsd Float?
+  volumeH24    Float?
+  reserveUsd   Float?
+  pairCreatedAt DateTime?
+  lastUpdated  DateTime @updatedAt
+
+  @@index([baseTokenId])
+  @@index([chainId, volumeH24])
+}
+
+model CexTicker {
+  id                   String   @id // "{exchange}:{symbol}"
+  symbol               String
+  exchange             String
+  baseAsset            String
+  lastPrice            Float
+  priceChangePercent24h Float
+  high24h              Float?
+  low24h               Float?
+  volumeUsd            Float?
+  quoteVolumeUsd       Float?
+  lastUpdated          DateTime @updatedAt
+
+  @@index([exchange, quoteVolumeUsd])
+}
+
+// ============ ANALYSIS ENGINES OUTPUT ============
+
+model SecurityAssessment {
+  id        String   @id @default(cuid())
+  tokenId   String
+  source    String // goplus | derived
+  riskScore Float
+  riskLevel String // critical | high | medium | low
+  flags     String // JSON [{code,label,severity,detail}]
+  raw       String? // trimmed raw JSON
+  createdAt DateTime @default(now())
+
+  @@index([tokenId, createdAt])
+}
+
+model StructureAnalysis {
+  id             String   @id @default(cuid())
+  tokenId        String
+  timeframe      String
+  trend          String? // uptrend | downtrend | range
+  ema20          Float?
+  ema50          Float?
+  ema200         Float?
+  rsi            Float?
+  macdHist       Float?
+  atr            Float?
+  atrPct         Float?
+  bbwPercentile  Float?
+  support        Float?
+  resistance     Float?
+  lastBos        String?
+  compressed     Boolean  @default(false)
+  breakoutScore  Float?
+  details        String? // JSON full feature set
+  createdAt      DateTime @default(now())
+
+  @@index([tokenId, createdAt])
+}
+
+model AnomalyEvent {
+  id           String   @id @default(cuid())
+  tokenId      String
+  zScore       Float
+  robustZScore Float?
+  metric       String // volumeH1 | buyPressure | ...
+  description  String
+  details      String? // JSON
+  createdAt    DateTime @default(now())
+
+  @@index([tokenId, createdAt])
+  @@index([createdAt])
+}
+
+// ============ SIGNALS ============
+
+model Signal {
+  id               String   @id @default(cuid())
+  tokenId          String
+  type             String // EARLY_WARNING | CONFIRMED_TRIGGER
+  status           String // ACTIVE | CONFIRMED | EXPIRED | RESOLVED | INVALIDATED
+  // ===== NEXUS 2.0: 6-stage lifecycle (SECTION 18) =====
+  stage            String   @default("WATCH") // WATCH | EARLY_WARNING | DEVELOPING | CONFIRMED | INVALIDATED | EXPIRED
+  category         String?  // alert category code (SECTION 18 A-O)
+  invalidation     String?  // JSON [{condition, threshold}]
+  dedupKey         String?  // category:tokenId for cooldown/dedup
+  opportunityScore Float
+  confidence       Float
+  riskScore        Float
+  riskLevel        String?
+  priceAtSignal    Float?
+  triggerReason    String
+  evidence         String // JSON array [{family, detail, value}]
+  contradictions   String // JSON array
+  families         String // JSON array of family codes
+  familiesCount    Int      @default(0)
+  // NEXUS 3.2 (Round 2): historical-pattern quality — how did past signals with
+  // the SAME evidence-family signature perform? null = insufficient sample (<3).
+  qualityScore     Float?
+  activatedAt      DateTime @default(now())
+  confirmedAt      DateTime?
+  expiresAt        DateTime
+  resolvedAt       DateTime?
+  lastPrice        Float?
+  maxFavorablePct  Float?
+  maxAdversePct    Float?
+  outcome          String? // JSON {hit10, hit20, hitMinus20, finalPct, resolvedAt}
+  autopsy          String? // JSON post-mortem for failed signals
+  lastUpdated      DateTime @updatedAt
+
+  @@index([status, type, activatedAt])
+  @@index([tokenId, activatedAt])
+}
+
+// ============ WHALE / WALLET INTELLIGENCE ============
+
+model WhaleActivity {
+  id              String   @id @default(cuid())
+  chainId         String
+  pairAddress     String
+  tokenId         String?
+  walletAddress   String
+  side            String // BUY | SELL
+  amountUsd       Float
+  priceUsd        Float?
+  amountToken     Float?
+  txHash          String
+  blockNumber     Int?
+  detectionMethod String // EVM_SWAP_LOGS | SOLANA_PROXY
+  confidence      Float
+  createdAt       DateTime @default(now())
+
+  @@unique([txHash, side])
+  @@index([tokenId, createdAt])
+  @@index([walletAddress, createdAt])
+  @@index([createdAt])
+}
+
+model Wallet {
+  address       String   @id // "{chain}:{address}"
+  chainId       String
+  firstSeenAt   DateTime @default(now())
+  lastActiveAt  DateTime @default(now())
+  classification String  @default("UNKNOWN") // VERIFIED_SMART_MONEY | HIGH_PERFORMANCE_TRADER | LARGE_WHALE | EARLY_TOKEN_DISCOVERER | ACTIVE_MOMENTUM_TRADER | LONG_TERM_ACCUMULATOR | MARKET_MAKER | EXCHANGE_ASSOCIATED | UNKNOWN | HIGH_RISK
+  totalBuyUsd   Float    @default(0)
+  totalSellUsd  Float    @default(0)
+  netUsd        Float    @default(0)
+  tradesCount   Int      @default(0)
+  wins          Int      @default(0)
+  losses        Int      @default(0)
+  winRate       Float?
+  labels        String? // JSON
+
+  // ===== NEXUS 2.0: performance metrics (SECTION 5C) =====
+  avgReturnPct    Float?  // mean realized 6h-forward return of buys
+  medianReturnPct Float?
+  avgHoldMinutes  Float?  // observed buy→sell spacing when available
+  mfePct          Float?  // mean max favorable excursion
+  maePct          Float?  // mean max adverse excursion
+  earlyEntryRate  Float?  // share of buys entered before >10% move
+  distinctTokens  Int     @default(0)
+  confidenceLabel String? // HIGH | MEDIUM | LOW | INSUFFICIENT_HISTORY
+  perfUpdatedAt   DateTime?
+
+  @@index([classification])
+  @@index([netUsd])
+}
+
+model WalletRelation {
+  id         String   @id @default(cuid())
+  fromWallet String
+  toWallet   String
+  kind       String // FUNDED_BY | CO_TRADED | SAME_SOURCE
+  confidence Float
+  evidence   String? // JSON
+  createdAt  DateTime @default(now())
+
+  @@unique([fromWallet, toWallet, kind])
+  @@index([fromWallet])
+}
+
+// ============ LIQUIDITY / DERIVATIVES ============
+
+model Derivative {
+  id                String   @id
+  instId            String   @unique
+  baseSymbol        String
+  lastPrice         Float?
+  fundingRate       Float?
+  nextFundingRate   Float?
+  openInterest      Float?
+  openInterestUsd   Float?
+  volume24hUsd      Float?
+  longLiquidationUsd Float?
+  shortLiquidationUsd Float?
+  lastUpdated       DateTime @updatedAt
+
+  @@index([baseSymbol])
+}
+
+model LiquidationEvent {
+  id      String   @id @default(cuid())
+  instId  String
+  side    String // long | short
+  price   Float
+  size    Float
+  sizeUsd Float
+  ts      DateTime
+
+  @@unique([instId, ts, side, price, size])
+  @@index([instId, ts])
+  @@index([ts])
+}
+
+model OrderBookSnapshot {
+  id          String   @id @default(cuid())
+  symbol      String
+  exchange    String
+  bidDepthUsd Float
+  askDepthUsd Float
+  imbalance   Float
+  spreadBps   Float?
+  wallSide    String?
+  wallPrice   Float?
+  wallUsd     Float?
+  topBids     String? // JSON [[price,qty]]
+  topAsks     String?
+  createdAt   DateTime @default(now())
+
+  @@index([symbol, createdAt])
+}
+
+// ============ NEWS ============
+
+model NewsItem {
+  id              String   @id @default(cuid())
+  guid            String   @unique
+  title           String
+  link            String
+  source          String
+  publishedAt     DateTime
+  summary         String?
+  category        String?
+  matchedTokenIds String? // JSON
+  createdAt       DateTime @default(now())
+
+  @@index([publishedAt])
+  @@index([category])
+}
+
+// ============ ML ============
+
+model MlModel {
+  id               String   @id @default(cuid())
+  version          String
+  target           String // PUMP_10_6H | PUMP_20_24H | DUMP_20_24H
+  trainedAt        DateTime @default(now())
+  samples          Int
+  positives        Int
+  features         String // JSON names
+  weights          String // JSON
+  bias             Float
+  metrics          String // JSON
+  featureImportance String // JSON
+  datasetTrack     String   @default("candles") // candles | snapshots
+  status           String   @default("ACTIVE")
+}
+
+model MlPrediction {
+  id          String   @id @default(cuid())
+  modelId     String
+  target      String
+  tokenId     String
+  probability Float
+  createdAt   DateTime @default(now())
+
+  @@index([target, probability])
+  @@index([tokenId])
+}
+
+// ============ OHLCV CACHE ============
+
+model OhlcvCache {
+  id          String   @id // "{chain}:{pair}:{tf}"
+  chainId     String
+  pairAddress String
+  timeframe   String
+  candles     String // JSON [[ts,o,h,l,c,v]]
+  fetchedAt   DateTime @updatedAt
+}
+
+// ============ NEXUS 2.0: PRE-PUMP DETECTION (SECTION 7) ============
+
+model PrePumpPattern {
+  id           String   @id @default(cuid())
+  tokenId      String
+  pattern      String // QUIET_ACCUMULATION | VOLUME_NO_PRICE | SM_CONVERGENCE | LIQ_EXPANSION | BUYER_GROWTH | VOLATILITY_COMPRESSION | BREAKOUT_PREP | POST_CONSOLIDATION | MULTI_CHAIN | DERIV_IMBALANCE
+  score        Float    // 0-100 pattern confidence
+  evidence     String   // JSON [{metric, value, detail}]
+  invalidation String   // JSON [{condition, detail}]
+  confidence   Float    // 0-100 data-coverage confidence
+  detectedAt   DateTime @default(now())
+
+  @@index([tokenId, detectedAt])
+  @@index([pattern, detectedAt])
+  @@index([detectedAt])
+}
+
+// ============ NEXUS 2.0: SMART MONEY CONSENSUS (SECTION 5E) ============
+
+model SmartMoneyConsensus {
+  id              String   @id @default(cuid())
+  tokenId         String
+  score           Float    // 0-100 consensus score
+  wallets         Int      // independent quality wallets buying
+  confirmedBuys   Int
+  totalBuyUsd     Float
+  netUsd          Float
+  timeSpanHours   Float?
+  avgWalletWinRate Float?
+  walletDetails   String   // JSON [{address, classification, winRate, buyUsd, confidence}]
+  independenceNote String? // linked-wallet exclusions applied
+  detectedAt      DateTime @default(now())
+
+  @@index([tokenId, detectedAt])
+  @@index([score, detectedAt])
+}
+
+// ============ NEXUS 2.0: PROBABILISTIC FORECASTS (SECTION 11) ============
+
+model Forecast {
+  id          String    @id @default(cuid())
+  tokenId     String
+  horizonH    Int       // 1 | 6 | 12 | 24 | 48 | 72 | 168
+  direction   String    // UP | DOWN
+  thresholdPct Int      // 5 | 10 | 20 | 30 | 50 | 100 (UP) / 10 | 20 (DOWN)
+  probability Float     // 0-1
+  baseRate    Float?    // observed historical base rate (calibration context)
+  method      String    // BASE_RATE_ADJUSTED | ML
+  modelVersion String
+  coverage    Float     // 0-100
+  supporting  String    // JSON top positive features
+  opposing    String    // JSON top negative features
+  priceAtForecast Float?
+  status      String    @default("PENDING") // PENDING | HIT | MISSED | EXPIRED
+  outcomePrice Float?
+  evaluatedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([tokenId, createdAt])
+  @@index([status, horizonH])
+  @@index([createdAt])
+}
+
+// ============ NEXUS 2.0: MARKET REGIME + ROTATION (SECTION 16) ============
+
+model MarketRegime {
+  id            String   @id @default(cuid())
+  regime        String   // BULL | BEAR | SIDEWAYS
+  volatility    String   // HIGH_VOL | NORMAL_VOL | LOW_VOL
+  riskAppetite  String   // RISK_ON | RISK_OFF | NEUTRAL
+  leadership    String   // BTC_LED | ALT_ROTATION | MIXED
+  btcChange24h  Float?
+  ethChange24h  Float?
+  btcDominance  Float?
+  breadthPct    Float?   // % of tracked tokens up on 24h
+  altStrength   Float?   // median alt 24h change − BTC change
+  totalMcapUsd  Float?
+  evidence      String   // JSON
+  createdAt     DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model SectorMetric {
+  id               String   @id // sector code
+  name             String
+  medianChange24h  Float?
+  volumeSharePct   Float?   // share of total tracked volume
+  tokenCount       Int      @default(0)
+  netFlowScore     Float?   // rotation signal −100..100
+  prevMedianChange Float?
+  updatedAt        DateTime @updatedAt
+}
+
+// ============ NEXUS 2.0: MISSED OPPORTUNITIES (SECTION 15) ============
+
+model MissedOpportunity {
+  id          String   @id @default(cuid())
+  tokenId     String
+  symbol      String
+  chainId     String
+  changePct   Float
+  windowHours Int
+  scoreBefore Float?   // composite score just before the move
+  hadSignal   Boolean  @default(false)
+  hadWatch    Boolean  @default(false) // was in WATCH stage
+  blockedBy   String?  // JSON [{gate, value, threshold}] — which thresholds blocked detection
+  preState    String?  // JSON reconstructed pre-move metrics (no look-ahead)
+  tradeable   Boolean? // liquidity/security would have allowed entry
+  detectedAt  DateTime @default(now())
+
+  @@index([detectedAt])
+  @@index([tokenId])
+}
+
+// ============ NEXUS 2.0: ALERT ENGINE (SECTION 18) ============
+
+model AlertEvent {
+  id            String    @id @default(cuid())
+  category      String    // SMART_MONEY_ENTRY | WHALE_BUYING | MULTI_WALLET_CONSENSUS | VOLUME_EXPANSION | BUYER_ACCELERATION | LIQUIDITY_INFLOW | BREAKOUT_PREP | CONFIRMED_BREAKOUT | SHORT_SQUEEZE_SETUP | LIQUIDITY_WITHDRAWAL | WHALE_DISTRIBUTION | SECURITY_WARNING | SIGNAL_INVALIDATION | HIGH_RISK_MANIPULATION | PRE_PUMP_PATTERN
+  stage         String    // WATCH | EARLY_WARNING | DEVELOPING | CONFIRMED | INVALIDATED | EXPIRED
+  tokenId       String?
+  title         String
+  body          String
+  evidence      String?   // JSON
+  dedupKey      String
+  cooldownUntil DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([category, createdAt])
+  @@index([dedupKey])
+  @@index([createdAt])
+}
+
+// ============ NEXUS 2.0: PRE-PUMP REPLAY (SECTION 13) ============
+
+model ReplayEvent {
+  id          String   @id @default(cuid())
+  tokenId     String
+  symbol      String
+  chainId     String
+  pumpPct     Float
+  durationH   Float
+  matchedPatterns String? // JSON patterns that WERE detectable pre-move
+  preFeatures String   // JSON features available before the move (no look-ahead)
+  outcome     String?  // JSON later outcome
+  detectedAt  DateTime @default(now())
+
+  @@index([detectedAt])
+  @@index([tokenId])
+}
+
+// ============ PAPER TRADING ============
+
+model PaperPortfolio {
+  id         String   @id @default(cuid())
+  name       String
+  initialUsd Float
+  cashUsd    Float
+  createdAt  DateTime @default(now())
+  isActive   Boolean  @default(true)
+}
+
+model PaperPosition {
+  id           String    @id @default(cuid())
+  portfolioId  String
+  tokenId      String
+  tokenSymbol  String
+  chainId      String?
+  amount       Float
+  entryPriceUsd Float
+  entryUsd     Float
+  feesPaidUsd  Float     @default(0)
+  openedAt     DateTime  @default(now())
+  closedAt     DateTime?
+  exitPriceUsd Float?
+  exitUsd      Float?
+  pnlUsd       Float?
+  pnlPercent   Float?
+  highestPrice Float?
+  lowestPrice  Float?
+  status       String    @default("OPEN") // OPEN | CLOSED
+  signalId     String?
+
+  @@index([portfolioId, status])
+}
+
+model PaperTrade {
+  id          String   @id @default(cuid())
+  portfolioId String
+  positionId  String?
+  tokenId     String
+  tokenSymbol String
+  side        String // BUY | SELL
+  amount      Float
+  priceUsd    Float
+  valueUsd    Float
+  feeUsd      Float
+  slippageBps Float
+  executedAt  DateTime @default(now())
+
+  @@index([portfolioId, executedAt])
+}
+
+// ============ SYSTEM ============
+
+model ApiSource {
+  id                 String    @id
+  name               String
+  category           String
+  requiresKey        Boolean   @default(false)
+  status             String    @default("UNKNOWN") // UP | DEGRADED | DOWN | DISABLED | RATE_LIMITED
+  lastSuccessAt      DateTime?
+  lastErrorAt        DateTime?
+  lastError          String?
+  consecutiveFails   Int       @default(0)
+  totalCalls         Int       @default(0)
+  totalErrors        Int       @default(0)
+  avgLatencyMs       Float?
+  notes              String?
+  lastUpdated        DateTime  @updatedAt
+}
+
+model SystemEvent {
+  id        Int      @id @default(autoincrement())
+  level     String // info | warn | error
+  component String
+  message   String
+  meta      String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([level, createdAt])
+}
+
+model ScannerRun {
+  id            Int       @id @default(autoincrement())
+  cycle         String // TIER1 | TIER2 | TIER3 | CEX | DERIVATIVES | NEWS | ML | SIGNALS | PRUNE | HEALTH
+  startedAt     DateTime  @default(now())
+  finishedAt    DateTime?
+  status        String    @default("RUNNING")
+  tokensScanned Int       @default(0)
+  newTokens     Int       @default(0)
+  errors        String? // JSON
+  durationMs    Int?
+}
+
+model WatchItem {
+  tokenId   String   @id
+  note      String?
+  createdAt DateTime @default(now())
+}
+
+model Setting {
+  key       String   @id
+  value     String // JSON
+  updatedAt DateTime @updatedAt
+}
+
+// ============ NEXUS 3.2: AI TRADING ARENA (میدان نبرد تریدرهای هوش مصنوعی) ============
+// Autonomous AI agents with distinct trading archetypes compete on professional
+// virtual accounts. Every decision is data-driven (live signals / engine scores /
+// whale flows / ML forecasts) and fully logged with Persian reasoning.
+// Analysis-only: paper execution against live prices — no real funds, ever.
+
+model ArenaAgent {
+  id            String   @id @default(cuid())
+  slug          String   @unique // momentum-hunter | reversion-sniper | whale-shadow | ...
+  name          String // EN display name
+  nameFa        String // FA display name
+  archetype     String // MOMENTUM | MEAN_REVERSION | WHALE_FOLLOWER | CONTRARIAN | QUANT | LIQUIDITY
+  descriptionFa String // strategy description in Persian
+  color         String   @default("#f97316") // brand color (no blue/indigo palette)
+  emoji         String   @default("🤖")
+  // strategy + risk parameters (professional virtual account policy)
+  riskPerTradePct  Float  @default(2)  // base % of equity allocated per position
+  maxOpenPositions Int    @default(5)
+  takeProfitPct    Float  @default(15)
+  stopLossPct      Float  @default(8)
+  maxHoldMinutes   Int    @default(720)
+  convictionMin    Float  @default(60) // min conviction (0-100) to open a position
+  aggression       Float  @default(0.5) // 0..1 — sizing & conviction sensitivity
+  status           String @default("ACTIVE") // ACTIVE | PAUSED | RETIRED
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model ArenaAccount {
+  id         String   @id @default(cuid())
+  agentId    String   @unique
+  initialUsd Float    @default(10000)
+  cashUsd    Float    @default(10000)
+  equityUsd  Float    @default(10000) // last marked equity
+  peakEquity Float    @default(10000)
+  startedAt  DateTime @default(now())
+  resetCount Int      @default(0)
+}
+
+model ArenaPosition {
+  id            String    @id @default(cuid())
+  agentId       String
+  tokenId       String
+  tokenSymbol   String
+  chainId       String?
+  amount        Float
+  entryPriceUsd Float
+  entryUsd      Float
+  feesPaidUsd   Float     @default(0)
+  openedAt      DateTime  @default(now())
+  closedAt      DateTime?
+  exitPriceUsd  Float?
+  exitUsd       Float?
+  pnlUsd        Float?
+  pnlPercent    Float?
+  highestPrice  Float?
+  lowestPrice   Float?
+  status        String    @default("OPEN") // OPEN | CLOSED
+  stopPrice     Float?
+  targetPrice   Float?
+  signalId      String?
+  thesis        String? // JSON array — Persian reasoning at open (ENGINE | LLM)
+  exitReason    String? // TAKE_PROFIT | STOP_LOSS | TIME_EXIT | RISK_EXIT | MANUAL
+
+  @@index([agentId, status])
+  @@index([agentId, openedAt])
+}
+
+model ArenaTrade {
+  id          String   @id @default(cuid())
+  agentId     String
+  positionId  String?
+  tokenId     String
+  tokenSymbol String
+  side        String // BUY | SELL
+  amount      Float
+  priceUsd    Float
+  valueUsd    Float
+  feeUsd      Float
+  slippageBps Float
+  reason      String? // ENTRY | TAKE_PROFIT | STOP_LOSS | TIME_EXIT | RISK_EXIT
+  pnlUsd      Float? // realized pnl on SELL
+  executedAt  DateTime @default(now())
+
+  @@index([agentId, executedAt])
+}
+
+model ArenaDecision {
+  id          String   @id @default(cuid())
+  agentId     String
+  cycleAt     DateTime @default(now())
+  action      String // CYCLE | OPEN | CLOSE | HOLD
+  tokenId     String?
+  tokenSymbol String?
+  conviction  Float?
+  reasoning   String // JSON array of Persian reasoning strings
+  source      String   @default("ENGINE") // ENGINE | LLM
+
+  @@index([agentId, cycleAt])
+}
+
+model ArenaEquitySnapshot {
+  id                String   @id @default(cuid())
+  agentId           String
+  ts                DateTime @default(now())
+  equityUsd         Float
+  cashUsd           Float
+  positionsValueUsd Float
+  openPositions     Int
+  realizedPnlUsd    Float
+  unrealizedPnlUsd  Float
+
+  @@index([agentId, ts])
+}
