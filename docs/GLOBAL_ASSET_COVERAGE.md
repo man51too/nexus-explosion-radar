@@ -59,7 +59,7 @@ Tracked chain registry: 20 chains with active pipelines. Chain health: Arbitrum 
 ## 4. Assets by monitoring tier
 
 | Tier | Meaning | Assets |
-|---|---|
+|---|---|---|
 | — | not yet assigned | 106 |
 | A | High-liquidity | 36 |
 | B | Established mid-cap | 4 |
