@@ -1,0 +1,216 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-radius-sm: calc(var(--radius) - 4px);
+  --color-radius-md: calc(var(--radius) - 2px);
+  --color-radius-lg: var(--radius);
+  --color-radius-xl: calc(var(--radius) + 4px);
+  /* NEXUS semantic colors */
+  --color-pos: var(--pos);
+  --color-neg: var(--neg);
+  --color-warn: var(--warn);
+  --color-nexus: var(--nexus);
+  --color-nexus-dim: var(--nexus-dim);
+  --color-surface-2: var(--surface-2);
+}
+
+:root {
+  --radius: 0.5rem;
+  /* NEXUS LIGHT (from product spec) */
+  --background: #F5F7FB;
+  --foreground: #152238;
+  --card: #FFFFFF;
+  --card-foreground: #152238;
+  --popover: #FFFFFF;
+  --popover-foreground: #152238;
+  --primary: #3978FF;
+  --primary-foreground: #FFFFFF;
+  --secondary: #EDF1F8;
+  --secondary-foreground: #152238;
+  --muted: #EDF1F8;
+  --muted-foreground: #5B6B84;
+  --accent: #E8EEF9;
+  --accent-foreground: #152238;
+  --destructive: #EA3943;
+  --border: #E2E8F0;
+  --input: #D9E1EC;
+  --ring: #3978FF;
+  --chart-1: #3978FF;
+  --chart-2: #16C784;
+  --chart-3: #F5A623;
+  --chart-4: #EA3943;
+  --chart-5: #8B99B0;
+  --sidebar: #FFFFFF;
+  --sidebar-foreground: #152238;
+  --sidebar-primary: #3978FF;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #EDF3FE;
+  --sidebar-accent-foreground: #152238;
+  --sidebar-border: #E2E8F0;
+  --sidebar-ring: #3978FF;
+  /* semantic */
+  --pos: #0F9D6B;
+  --neg: #EA3943;
+  --warn: #C77F0A;
+  --nexus: #3978FF;
+  --nexus-dim: #9DB8F5;
+  --surface-2: #F0F3F9;
+}
+
+.dark {
+  /* NEXUS DARK (from product spec — Bloomberg terminal aesthetic) */
+  --background: #080D16;
+  --foreground: #E6EDF7;
+  --card: #101827;
+  --card-foreground: #E6EDF7;
+  --popover: #101827;
+  --popover-foreground: #E6EDF7;
+  --primary: #3978FF;
+  --primary-foreground: #FFFFFF;
+  --secondary: #172235;
+  --secondary-foreground: #E6EDF7;
+  --muted: #172235;
+  --muted-foreground: #8B99B0;
+  --accent: #1B2A44;
+  --accent-foreground: #E6EDF7;
+  --destructive: #EA3943;
+  --border: #273449;
+  --input: #273449;
+  --ring: #3978FF;
+  --chart-1: #3978FF;
+  --chart-2: #16C784;
+  --chart-3: #F5A623;
+  --chart-4: #EA3943;
+  --chart-5: #8B99B0;
+  --sidebar: #0A101B;
+  --sidebar-foreground: #E6EDF7;
+  --sidebar-primary: #3978FF;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #141F33;
+  --sidebar-accent-foreground: #E6EDF7;
+  --sidebar-border: #1B2740;
+  --sidebar-ring: #3978FF;
+  /* semantic */
+  --pos: #16C784;
+  --neg: #EA3943;
+  --warn: #F5A623;
+  --nexus: #3978FF;
+  --nexus-dim: #2E4E9E;
+  --surface-2: #0C1320;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-feature-settings: "tnum" 1;
+  }
+}
+
+/* NEXUS custom utilities */
+.tnum {
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+.nexus-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.nexus-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.nexus-scroll::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+.nexus-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--muted-foreground);
+}
+
+@keyframes nexus-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.live-dot {
+  animation: nexus-pulse 2s ease-in-out infinite;
+}
+
+@keyframes nexus-scan {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(400%); }
+}
+.scan-line {
+  position: relative;
+  overflow: hidden;
+}
+.scan-line::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 25%;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--nexus) 22%, transparent), transparent);
+  animation: nexus-scan 2.4s ease-in-out infinite;
+}
+
+/* dense data table */
+.nexus-table th {
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 10px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.nexus-table td {
+  white-space: nowrap;
+}
+.nexus-table tbody tr {
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  transition: background-color 0.12s ease;
+}
+.nexus-table tbody tr:hover {
+  background: color-mix(in srgb, var(--nexus) 6%, transparent);
+}
+
+.grid-glow {
+  background-image: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--nexus) 10%, transparent), transparent 55%);
+}
